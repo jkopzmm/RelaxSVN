@@ -50,12 +50,12 @@ Download the latest signed and notarized build from GitHub Releases:
 For Apple Silicon Macs, download:
 
 ```text
-RelaxSVN-0.1.0-arm64.dmg
+RelaxSVN-0.1.1-arm64.dmg
 ```
 
 Direct DMG link:
 
-[RelaxSVN-0.1.0-arm64.dmg](https://github.com/jkopzmm/RelaxSVN/releases/download/v0.1.0/RelaxSVN-0.1.0-arm64.dmg)
+[RelaxSVN-0.1.1-arm64.dmg](https://github.com/jkopzmm/RelaxSVN/releases/download/v0.1.1/RelaxSVN-0.1.1-arm64.dmg)
 
 Open the DMG and drag RelaxSVN to Applications.
 

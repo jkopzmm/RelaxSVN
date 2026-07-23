@@ -1,6 +1,6 @@
 {
   "name": "svn-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A focused macOS SVN desktop client for Apple Silicon.",
   "keywords": [
     "svn",
@@ -67,6 +67,7 @@
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
+      "timestamp": "http://timestamp.apple.com/ts01",
       "target": [
         {
           "target": "dmg",
