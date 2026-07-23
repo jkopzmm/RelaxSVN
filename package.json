@@ -68,6 +68,7 @@
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "timestamp": "http://timestamp.apple.com/ts01",
+      "signIgnore": "\\.pak$",
       "target": [
         {
           "target": "dmg",
