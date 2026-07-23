@@ -2,7 +2,7 @@
 import { computed, defineComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type { VNodeChild } from 'vue';
 import { ElCheckbox, ElIcon, ElInput, ElOption, ElSelect } from 'element-plus';
-import { CaretBottom, CaretRight } from '@element-plus/icons-vue';
+import { ArrowDown, ArrowRight, CaretBottom, CaretRight, Loading } from '@element-plus/icons-vue';
 import {
   AlertTriangle,
   CalendarDays,
@@ -30,7 +30,7 @@ import {
   Wrench,
   X
 } from 'lucide-vue-next';
-import { useWorkbenchStore, type RemoteTreeNode } from './stores/workbench';
+import { useWorkbenchStore, type RemoteTreeNode, type TransferItemStatus } from './stores/workbench';
 import type { AppMenuCommand, CredentialProfile, OperationLog, SvnStatusItem } from '../../shared/types';
 import svnLogoUrl from './assets/svn.png';
 
@@ -155,7 +155,13 @@ const RemoteTreeNodeView: ReturnType<typeof defineComponent> = defineComponent({
                   title: props.node.expanded ? '收起目录' : '展开目录',
                   onClick: () => props.onToggle(props.node)
                 },
-                props.node.loading ? '...' : props.node.expanded ? '▾' : '▸'
+                h(
+                  ElIcon,
+                  { class: { 'is-loading': props.node.loading } },
+                  {
+                    default: () => h(props.node.loading ? Loading : props.node.expanded ? ArrowDown : ArrowRight)
+                  }
+                )
               ),
               h(
                 'span',
@@ -236,6 +242,11 @@ const selectedCommitItems = computed(() => selectedChangeItems.value.filter((ite
 const canCommit = computed(() => selectedRepository.value && selectedCommitItems.value.length > 0 && commitMessage.value.trim().length > 0 && changeActionMode.value === 'commit');
 const canUpdateSelected = computed(() => selectedRepository.value && selectedRemoteUpdateItems.value.length > 0);
 const canSelectAllChanges = computed(() => (changeActionMode.value === 'update' ? remoteUpdateItems.value.length > 0 : localChangeItems.value.some(isSelectableChange)));
+const completedTransferItems = computed(() => store.transferProgress?.items.filter((item) => item.status === 'success' || item.status === 'error').length ?? 0);
+const transferProgressPercent = computed(() => {
+  const total = store.transferProgress?.items.length ?? 0;
+  return total > 0 ? Math.round((completedTransferItems.value / total) * 100) : 0;
+});
 const dependencyHealth = computed(() => {
   if (!store.dependencies) return '检测中';
   const missing = [
@@ -406,6 +417,26 @@ function statusClass(status: SvnStatusItem['item']): string {
 function itemStatusClass(item: SvnStatusItem): string {
   if (item.remoteItem) return 'remote';
   return statusClass(item.item);
+}
+
+function transferTitle(): string {
+  const transfer = store.transferProgress;
+  if (!transfer) return '';
+  const action = transfer.mode === 'upload' ? '上传' : '下载';
+  if (transfer.phase === 'completed') return `全部${action}完成`;
+  if (transfer.phase === 'failed') return `${action}未完成`;
+  return `正在${action}文件`;
+}
+
+function transferStatusLabel(status: TransferItemStatus): string {
+  const upload = store.transferProgress?.mode === 'upload';
+  const labels: Record<TransferItemStatus, string> = {
+    pending: upload ? '待上传' : '待下载',
+    active: upload ? '上传中' : '下载中',
+    success: upload ? '已上传' : '已下载',
+    error: upload ? '上传失败' : '下载失败'
+  };
+  return labels[status];
 }
 
 function isRemoteUpdateItem(item: SvnStatusItem): boolean {
@@ -1082,7 +1113,7 @@ function latestLogText(log: OperationLog): string {
           <div class="surface-header change-header">
             <div>
               <h3>变更列表</h3>
-              <p>{{ changedItems.length ? (changeActionMode === 'update' ? '选择要更新到本地的文件' : '选择要提交的文件，冲突文件需先处理') : '当前工作副本是干净的' }}</p>
+              <p>{{ changedItems.length ? (changeActionMode === 'update' ? '选择要更新到本地的文件' : '选择后直接提交，未纳管和缺失文件会自动处理') : '当前工作副本是干净的' }}</p>
             </div>
             <div class="inline-actions">
               <button class="btn-secondary selection-action select-all" :disabled="!canSelectAllChanges" @click="selectAllVisibleChanges">
@@ -1153,10 +1184,6 @@ function latestLogText(log: OperationLog): string {
                 <small>{{ item.path }}</small>
               </div>
               <div class="row-actions">
-                <button v-if="item.item === 'unversioned'" class="btn-icon action-add" aria-label="加入版本控制" @click="store.addPath(item.path)">
-                  <Check :size="13" />
-                  <span>加入</span>
-                </button>
                 <button v-if="item.item === 'unversioned'" class="btn-icon action-ignore" aria-label="忽略" @click="store.ignorePath(item.path)">
                   <Eraser :size="13" />
                   <span>忽略</span>
@@ -1313,7 +1340,7 @@ function latestLogText(log: OperationLog): string {
         </div>
       </section>
 
-      <section v-if="mainTab === 'history'" class="surface list-surface">
+      <section v-if="mainTab === 'history'" class="surface list-surface history-surface">
         <div class="surface-header history-header">
           <div>
             <h3>提交记录</h3>
@@ -1456,10 +1483,53 @@ function latestLogText(log: OperationLog): string {
     </div>
 
     <div
-      v-if="showRepoForm || showCredentialList || showCredentialForm || showRepoSettingsForm || showAppSettingsForm || pendingPathAction || store.remoteFileHistoryUrl || store.lastError"
+      v-if="showRepoForm || showCredentialList || showCredentialForm || showRepoSettingsForm || showAppSettingsForm || pendingPathAction || store.remoteFileHistoryUrl || store.lastError || store.transferProgress"
       class="modal-layer"
       @click.self="showRepoForm = false; showCredentialList = false; showCredentialForm = false; showRepoSettingsForm = false; showAppSettingsForm = false; pendingPathAction = null; store.closeRemoteFileHistory(); store.clearError()"
     >
+      <section v-if="store.transferProgress" class="modal-card large transfer-modal" role="dialog" aria-modal="true" aria-label="文件传输进度">
+        <header class="modal-header">
+          <div>
+            <h2>{{ transferTitle() }}</h2>
+            <p>
+              已处理 {{ completedTransferItems }} / {{ store.transferProgress.items.length }} 个文件
+            </p>
+          </div>
+          <GitCommitVertical v-if="store.transferProgress.mode === 'upload'" :size="22" />
+          <Download v-else :size="22" />
+        </header>
+
+        <div class="transfer-overview">
+          <div class="transfer-progress-track" role="progressbar" :aria-valuenow="transferProgressPercent" aria-valuemin="0" aria-valuemax="100">
+            <span :style="{ width: `${transferProgressPercent}%` }"></span>
+          </div>
+          <strong>{{ transferProgressPercent }}%</strong>
+        </div>
+
+        <div class="transfer-list">
+          <div v-for="item in store.transferProgress.items" :key="item.path" class="transfer-row">
+            <span :class="['transfer-state', item.status]">{{ transferStatusLabel(item.status) }}</span>
+            <div>
+              <strong :title="item.path">{{ item.label }}</strong>
+              <small v-if="item.detail">{{ item.detail }}</small>
+            </div>
+          </div>
+        </div>
+
+        <footer class="modal-footer transfer-footer">
+          <span v-if="store.transferProgress.phase === 'running'">操作完成前请保持客户端运行。</span>
+          <span v-else-if="store.transferProgress.phase === 'failed'" class="transfer-error">{{ store.transferProgress.errorMessage }}</span>
+          <span v-else>所有文件均已处理完成。</span>
+          <button
+            class="btn-primary"
+            :disabled="store.transferProgress.phase === 'running'"
+            @click="store.closeTransferProgress()"
+          >
+            关闭
+          </button>
+        </footer>
+      </section>
+
       <section v-if="showRepoForm" class="modal-card large" role="dialog" aria-modal="true" aria-label="添加仓库">
         <header class="modal-header">
           <div>
@@ -1861,7 +1931,7 @@ function latestLogText(log: OperationLog): string {
         </div>
       </section>
 
-      <section v-if="store.lastError" class="modal-card" role="dialog" aria-modal="true" aria-label="错误详情">
+      <section v-if="store.lastError && !store.transferProgress" class="modal-card" role="dialog" aria-modal="true" aria-label="错误详情">
         <header class="modal-header">
           <div>
             <h2>错误详情</h2>

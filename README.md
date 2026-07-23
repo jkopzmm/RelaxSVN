@@ -4,8 +4,6 @@
 
 A modern, clean macOS SVN client for developers.
 
-![RelaxSVN main window](docs/images/relaxsvn-main.png)
-
 Keywords: macSVN, mac SVN client, macOS SVN client, SVN GUI, Subversion GUI, SVN desktop client, Electron SVN client, Cornerstone alternative, Versions alternative, macOS Subversion client, Mac SVN 客户端, macOS SVN 图形客户端, SVN 桌面客户端.
 
 ## Why
@@ -29,12 +27,6 @@ SVN is still used in many real-world teams, but many macOS SVN clients feel date
 - Detect system dependencies
 - Install SVN through Homebrew when available
 - Support legacy TLS / certificate retry options for older SVN servers
-
-## Screenshots
-
-![Settings](docs/images/relaxsvn-settings.png)
-
-![Remote browser](docs/images/relaxsvn-remote.png)
 
 ## Requirements
 

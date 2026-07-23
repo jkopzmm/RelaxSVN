@@ -200,6 +200,8 @@ export type AddWorkingCopyInput = {
 export type CommitInput = {
   repositoryId: string;
   targets: string[];
+  addTargets?: string[];
+  deleteTargets?: string[];
   message: string;
 };
 

@@ -21,6 +21,32 @@ type Notice = {
   placement: 'app-center' | 'bottom-right';
 };
 
+export type TransferMode = 'upload' | 'download';
+export type TransferItemStatus = 'pending' | 'active' | 'success' | 'error';
+
+export type TransferProgressItem = {
+  path: string;
+  label: string;
+  status: TransferItemStatus;
+  detail?: string;
+};
+
+export type TransferProgress = {
+  mode: TransferMode;
+  phase: 'running' | 'completed' | 'failed';
+  items: TransferProgressItem[];
+  errorMessage?: string;
+};
+
+type TransferTarget = {
+  path: string;
+  label?: string;
+};
+
+function normalizeTransferPath(path: string): string {
+  return path.trim().replace(/^['"]|['"]$/g, '').replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
 export type RemoteTreeNode = SvnRemoteEntry & {
   depth: number;
   expanded: boolean;
@@ -52,6 +78,8 @@ export const useWorkbenchStore = defineStore('workbench', {
     notice: null as Notice | null,
     lastError: null as TaskResult['error'] | null,
     taskOutput: [] as CommandOutputEvent[],
+    transferProgress: null as TransferProgress | null,
+    transferOutputBuffer: '',
     toastTimer: null as number | null,
     unsubscribeTaskOutput: null as null | (() => void)
   }),
@@ -182,22 +210,55 @@ export const useWorkbenchStore = defineStore('workbench', {
     async updateWorkingCopy() {
       const repo = this.selectedRepository;
       if (!repo) return;
-      await this.run(() => window.svnDesktop.repositories.update(repo.id), '更新完成。');
+      await this.refreshStatus(true);
+      const targets = this.statusItems
+        .filter((item) => Boolean(item.remoteItem))
+        .map((item) => ({ path: item.path, label: item.relativePath || item.path }));
+      this.startTransfer('download', targets.length > 0 ? targets : [{ path: repo.localPath, label: '整个工作副本' }]);
+      this.loading = true;
+      const result = await this.run(() => window.svnDesktop.repositories.update(repo.id), '更新完成。', false, false);
+      this.finishTransfer(Boolean(result?.ok), result?.error?.message);
+      this.loading = false;
+      if (!result?.ok) return;
       await this.refreshStatus();
     },
     async updatePath(path: string, showUpdates = false) {
       const repo = this.selectedRepository;
       if (!repo) return;
-      await this.run(() => window.svnDesktop.repositories.update(repo.id, path), '路径更新完成。');
+      this.startTransfer('download', [{ path }]);
+      this.setTransferItemStatus(path, 'active');
+      this.loading = true;
+      const result = await this.run(() => window.svnDesktop.repositories.update(repo.id, path), '路径更新完成。', false, false);
+      if (result?.ok) this.setTransferItemStatus(path, 'success');
+      this.finishTransfer(Boolean(result?.ok), result?.error?.message);
+      this.loading = false;
+      if (!result?.ok) return;
       await this.refreshStatus(showUpdates);
     },
     async updatePaths(paths: string[]) {
       const repo = this.selectedRepository;
       if (!repo || paths.length === 0) return;
+      this.startTransfer('download', paths.map((path) => ({ path })));
+      this.loading = true;
+      let failedMessage = '';
       for (const path of paths) {
-        const result = await this.run(() => window.svnDesktop.repositories.update(repo.id, path), '路径更新完成。', false);
-        if (!result?.ok) return;
+        this.setTransferItemStatus(path, 'active');
+        const result = await this.run(
+          () => window.svnDesktop.repositories.update(repo.id, path),
+          '路径更新完成。',
+          false,
+          false
+        );
+        if (!result?.ok) {
+          this.setTransferItemStatus(path, 'error', result?.error?.message);
+          failedMessage = result?.error?.message ?? '更新失败。';
+          break;
+        }
+        this.setTransferItemStatus(path, 'success');
       }
+      this.finishTransfer(!failedMessage, failedMessage || undefined);
+      this.loading = false;
+      if (failedMessage) return;
       this.selectedPaths = [];
       await this.refreshStatus(true);
       this.toast('success', `已更新 ${paths.length} 个文件。`);
@@ -247,10 +308,19 @@ export const useWorkbenchStore = defineStore('workbench', {
         this.toast('error', `选中文件有 ${remoteUpdates.length} 个远程更新，请先更新后再提交。`);
         return;
       }
+      const selectedItems = this.statusItems.filter((item) => selected.has(item.path));
+      this.startTransfer('upload', this.selectedPaths.map((path) => ({ path })));
       const result = await this.run(
-        () => window.svnDesktop.repositories.commit({ repositoryId: repo.id, targets: [...this.selectedPaths], message }),
+        () => window.svnDesktop.repositories.commit({
+          repositoryId: repo.id,
+          targets: [...this.selectedPaths],
+          addTargets: selectedItems.filter((item) => item.item === 'unversioned').map((item) => item.path),
+          deleteTargets: selectedItems.filter((item) => item.item === 'missing').map((item) => item.path),
+          message
+        }),
         '提交完成。'
       );
+      this.finishTransfer(Boolean(result?.ok), result?.error?.message);
       if (!result?.ok) return;
       this.selectedPaths = [];
       await Promise.all([this.refreshStatus(), this.refreshSvnLogs()]);
@@ -440,7 +510,102 @@ export const useWorkbenchStore = defineStore('workbench', {
       if (this.unsubscribeTaskOutput) return;
       this.unsubscribeTaskOutput = window.svnDesktop.tasks.onOutput((event) => {
         this.taskOutput = [...this.taskOutput, event].slice(-80);
+        this.applyTransferOutput(event);
       });
+    },
+    startTransfer(mode: TransferMode, targets: TransferTarget[]) {
+      const repo = this.selectedRepository;
+      const seen = new Set<string>();
+      const items = targets.flatMap((target) => {
+        const normalized = normalizeTransferPath(target.path);
+        if (!normalized || seen.has(normalized)) return [];
+        seen.add(normalized);
+        const statusItem = this.statusItems.find((item) => normalizeTransferPath(item.path) === normalized);
+        const relativePath = repo?.localPath && normalized.startsWith(`${normalizeTransferPath(repo.localPath)}/`)
+          ? normalized.slice(normalizeTransferPath(repo.localPath).length + 1)
+          : normalized;
+        return [{
+          path: target.path,
+          label: target.label || statusItem?.relativePath || relativePath,
+          status: 'pending' as TransferItemStatus
+        }];
+      });
+      this.transferOutputBuffer = '';
+      this.transferProgress = { mode, phase: 'running', items };
+    },
+    setTransferItemStatus(path: string, status: TransferItemStatus, detail?: string) {
+      if (!this.transferProgress) return;
+      const normalized = normalizeTransferPath(path);
+      const item = this.transferProgress.items.find((candidate) => normalizeTransferPath(candidate.path) === normalized);
+      if (!item) return;
+      item.status = status;
+      item.detail = detail;
+    },
+    applyTransferOutput(event: CommandOutputEvent) {
+      const transfer = this.transferProgress;
+      if (!transfer || transfer.phase !== 'running' || event.stream !== 'stdout') return;
+      const isUploadOutput = transfer.mode === 'upload' && event.operation === 'commit';
+      const isDownloadOutput = transfer.mode === 'download' && event.operation === 'update';
+      if (!isUploadOutput && !isDownloadOutput) return;
+
+      const lines = `${this.transferOutputBuffer}${event.chunk}`.split(/\r?\n/);
+      this.transferOutputBuffer = lines.pop() ?? '';
+      for (const line of lines) {
+        let outputPath = '';
+        let itemFailed = false;
+        if (isUploadOutput) {
+          const match = line.match(/^(?:Sending|Adding|Deleting|Replacing)\s+(?:\(bin\)\s+)?(.+)$/);
+          outputPath = match?.[1] ?? '';
+        } else {
+          const statusMatch = line.match(/^([ADUCGRE ])([ADUCGRE ])\s+(.+)$/);
+          const restoredMatch = line.match(/^Restored\s+['"](.+)['"]$/);
+          const skippedMatch = line.match(/^Skipped[^'"]*['"](.+)['"]$/);
+          outputPath = statusMatch?.[3] ?? restoredMatch?.[1] ?? skippedMatch?.[1] ?? '';
+          itemFailed = Boolean(skippedMatch) || Boolean(statusMatch && `${statusMatch[1]}${statusMatch[2]}`.includes('C'));
+        }
+        if (!outputPath) continue;
+
+        const normalizedOutput = normalizeTransferPath(outputPath).replace(/^\/+/, '');
+        let item = [...transfer.items]
+          .sort((left, right) => right.label.length - left.label.length)
+          .find((candidate) => {
+            const fullPath = normalizeTransferPath(candidate.path).replace(/^\/+/, '');
+            const label = normalizeTransferPath(candidate.label).replace(/^\/+/, '');
+            return fullPath === normalizedOutput || fullPath.endsWith(`/${normalizedOutput}`) || normalizedOutput.endsWith(`/${label}`) || normalizedOutput === label;
+          });
+        if (!item && transfer.mode === 'download') {
+          item = { path: outputPath, label: outputPath, status: 'pending' };
+          transfer.items.push(item);
+        }
+        if (!item) continue;
+        for (const candidate of transfer.items) {
+          if (candidate !== item && candidate.status === 'active') candidate.status = 'success';
+        }
+        item.status = itemFailed ? 'error' : 'active';
+        item.detail = itemFailed ? 'SVN 未能完成这个文件。' : undefined;
+      }
+    },
+    finishTransfer(success: boolean, errorMessage?: string) {
+      const transfer = this.transferProgress;
+      if (!transfer) return;
+      transfer.phase = success ? 'completed' : 'failed';
+      transfer.errorMessage = success ? undefined : errorMessage || '操作未能完成。';
+      for (const item of transfer.items) {
+        if (success) {
+          item.status = 'success';
+          item.detail = undefined;
+        } else if (transfer.mode === 'upload' || item.status === 'pending' || item.status === 'active') {
+          item.status = 'error';
+          item.detail = item.detail || transfer.errorMessage;
+        }
+      }
+      this.transferOutputBuffer = '';
+    },
+    closeTransferProgress() {
+      if (this.transferProgress?.phase === 'running') return;
+      this.transferProgress = null;
+      this.transferOutputBuffer = '';
+      this.lastError = null;
     },
     async run<T>(
       task: () => Promise<TaskResult<T>>,

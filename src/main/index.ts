@@ -765,10 +765,37 @@ class SvnService {
     const tmp = mkdtempSync(join(tmpdir(), 'svn-desktop-'));
     try {
       const targetsFile = join(tmp, 'targets.txt');
+      const addTargetsFile = join(tmp, 'add-targets.txt');
+      const deleteTargetsFile = join(tmp, 'delete-targets.txt');
       const messageFile = join(tmp, 'message.txt');
-      writeFileSync(targetsFile, input.targets.join('\n'));
-      writeFileSync(messageFile, input.message);
-      return await this.runRepoSvn(repo, ['commit', '--targets', targetsFile, '-F', messageFile], {
+      const targets = [...new Set(input.targets)];
+      const selectedTargets = new Set(targets);
+      const addTargets = [...new Set(input.addTargets ?? [])].filter((target) => selectedTargets.has(target));
+      const deleteTargets = [...new Set(input.deleteTargets ?? [])].filter((target) => selectedTargets.has(target));
+      writeFileSync(targetsFile, targets.join('\n'), 'utf8');
+      writeFileSync(messageFile, input.message, 'utf8');
+
+      if (addTargets.length > 0) {
+        writeFileSync(addTargetsFile, addTargets.join('\n'), 'utf8');
+        const addResult = await this.runRepoSvn(
+          repo,
+          ['add', '--force', '--parents', '--targets', addTargetsFile],
+          { operation: 'commit-auto-add', extraSensitive: [addTargetsFile] }
+        );
+        if (!addResult.ok) return addResult;
+      }
+
+      if (deleteTargets.length > 0) {
+        writeFileSync(deleteTargetsFile, deleteTargets.join('\n'), 'utf8');
+        const deleteResult = await this.runRepoSvn(
+          repo,
+          ['delete', '--force', '--targets', deleteTargetsFile],
+          { operation: 'commit-auto-delete', extraSensitive: [deleteTargetsFile] }
+        );
+        if (!deleteResult.ok) return deleteResult;
+      }
+
+      return await this.runRepoSvn(repo, ['commit', '--targets', targetsFile, '-F', messageFile, '--encoding', 'UTF-8'], {
         operation: 'commit',
         extraSensitive: [targetsFile, messageFile]
       });
@@ -829,7 +856,10 @@ class SvnService {
     const tmp = mkdtempSync(join(tmpdir(), 'svn-desktop-diff-'));
     const baseFile = join(tmp, `base-${targetPath.split('/').pop() || 'file'}`);
     writeFileSync(baseFile, baseResult.data ?? '');
-    const result = await this.runner.run(cli, this.vscodeArgs(['--diff', baseFile, targetPath]), { operation: 'diff-vscode', repositoryId });
+    const result = await this.runner.run(cli, this.vscodeArgs(['--diff', baseFile, targetPath], 'reuse'), {
+      operation: 'diff-vscode',
+      repositoryId
+    });
     return result.exitCode === 0 ? { ok: true, data: result.stdout, log: result.log } : this.commandFailure(result);
   }
 
@@ -839,7 +869,7 @@ class SvnService {
     if (!cli) return this.failure('PATH_NOT_FOUND', 'code --merge', '没有找到 VSCode CLI。');
     const files = this.findConflictFiles(targetPath);
     if (!files) return this.failure('PATH_NOT_FOUND', 'code --merge', '没有找到 SVN 冲突临时文件。请确认这个文件仍处于冲突状态。');
-    const result = await this.runner.run(cli, this.vscodeArgs(['--merge', files.mine, files.theirs, files.base, targetPath]), {
+    const result = await this.runner.run(cli, this.vscodeArgs(['--merge', files.mine, files.theirs, files.base, targetPath], 'reuse'), {
       operation: 'merge-vscode',
       repositoryId
     });
@@ -949,15 +979,19 @@ class SvnService {
     writeFileSync(beforeFile, before.data ?? '');
     writeFileSync(afterFile, after.data ?? '');
 
-    const result = await this.runner.run(cli, this.vscodeArgs(['--diff', beforeFile, afterFile]), {
+    const result = await this.runner.run(cli, this.vscodeArgs(['--diff', beforeFile, afterFile], 'reuse'), {
       operation: 'diff-revision-vscode',
       repositoryId: repo.id
     });
     return result.exitCode === 0 ? { ok: true, data: result.stdout, log: result.log } : this.commandFailure(result);
   }
 
-  private vscodeArgs(args: string[]): string[] {
-    return ['--disable-workspace-trust', '--new-window', ...args];
+  private vscodeArgs(args: string[], windowMode: 'new' | 'reuse' = 'new'): string[] {
+    return [
+      '--disable-workspace-trust',
+      windowMode === 'reuse' ? '--reuse-window' : '--new-window',
+      ...args
+    ];
   }
 
   private safeTempName(name: string): string {
@@ -1046,7 +1080,11 @@ class SvnService {
     const result = await this.runner.run(svn, fullArgs, {
       operation: options.operation,
       repositoryId: options.repositoryId,
-      env: options.legacyTls ? { OPENSSL_CONF: this.deps.ensureLegacyConfig() } : undefined,
+      env: {
+        LANG: 'en_US.UTF-8',
+        LC_ALL: 'en_US.UTF-8',
+        ...(options.legacyTls ? { OPENSSL_CONF: this.deps.ensureLegacyConfig() } : {})
+      },
       stdin: options.credential?.password ? `${options.credential.password}\n` : undefined,
       sensitive: [options.credential?.password ?? '', ...(options.extraSensitive ?? [])]
     });
@@ -1336,7 +1374,7 @@ function createWindow(): void {
     minWidth: 980,
     minHeight: 640,
     title: 'RelaxSVN',
-    titleBarStyle: 'hiddenInset',
+    titleBarStyle: 'hidden',
     trafficLightPosition: { x: 20, y: 13 },
     backgroundColor: '#f6f4ef',
     webPreferences: {

@@ -1265,6 +1265,12 @@ small {
   cursor: pointer;
 }
 
+.remote-expand .el-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
 .remote-expand:hover {
   color: var(--text);
   background: var(--surface-pressed);
@@ -1653,9 +1659,13 @@ small {
 .history-row {
   grid-template-columns: 88px 120px 168px minmax(0, 560px) 104px;
   gap: var(--space-3);
-  padding: 8px 0;
+  padding: 8px var(--space-3);
   align-items: center;
   cursor: pointer;
+}
+
+.history-surface {
+  gap: 0;
 }
 
 .history-row:hover {
@@ -1760,10 +1770,13 @@ small {
 }
 
 .conflict-row:first-of-type,
-.history-row:first-of-type,
 .operation-row:first-of-type {
   border-top: 0;
   padding-top: 0;
+}
+
+.history-row:first-of-type {
+  border-top: 0;
 }
 
 .conflict-row > div:first-child,
@@ -1882,7 +1895,6 @@ small {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: auto;
-  scrollbar-gutter: stable;
 }
 
 .history-path-row {
@@ -1892,7 +1904,7 @@ small {
   gap: var(--space-3);
   min-height: 34px;
   border-bottom: 1px solid var(--border);
-  padding: 5px var(--space-3);
+  padding: 5px 0 5px var(--space-3);
   background: var(--surface);
   cursor: default;
 }
@@ -2042,6 +2054,136 @@ small {
 
 .modal-card.large {
   width: min(760px, 100%);
+}
+
+.transfer-modal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.transfer-modal .modal-header {
+  flex: 0 0 auto;
+}
+
+.transfer-modal .modal-header > svg {
+  flex: 0 0 auto;
+  color: var(--primary);
+}
+
+.transfer-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.transfer-overview > strong {
+  min-width: 38px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.transfer-progress-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+}
+
+.transfer-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 180ms ease;
+}
+
+.transfer-list {
+  min-height: 180px;
+  max-height: min(420px, calc(100vh - 300px));
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.transfer-row {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.transfer-row:last-child {
+  border-bottom: 0;
+}
+
+.transfer-row > div {
+  min-width: 0;
+}
+
+.transfer-row strong,
+.transfer-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer-row strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.transfer-row small {
+  margin-top: 2px;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.transfer-state {
+  justify-self: start;
+  border-radius: 999px;
+  padding: 4px 8px;
+  color: var(--text-muted);
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.transfer-state.active {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.transfer-state.success {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.transfer-state.error {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.transfer-footer {
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.transfer-footer > span {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.transfer-footer .transfer-error {
+  color: var(--danger);
 }
 
 .modal-header {
